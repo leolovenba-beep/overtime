@@ -18,19 +18,29 @@
   .rule strong { font-size:18px; }
   .form { display:grid; grid-template-columns:1fr 1fr auto; gap:12px; align-items:end; }
   label { display:block; font-size:13px; color:#596579; margin-bottom:7px; }
-  input { width:100%; padding:11px 12px; border:1px solid #d9de e7; border:1px solid #d9dee7; border-radius:9px; font-size:15px; color:var(--ink); background:white; }
+  input, select { width:100%; padding:11px 12px; border:1px solid #d9dee7; border-radius:9px; font-size:15px; color:var(--ink); background:white; }
   button { border:0; border-radius:9px; padding:12px 18px; font-size:14px; font-weight:600; cursor:pointer; }
   .primary { background:var(--blue); color:white; }
   .secondary { background:#eef2f8; color:#46536a; }
   .danger { background:#fff0f0; color:#c43e3e; padding:7px 10px; }
-  .stats { display:grid; grid-template-columns:repeat(3,1fr); gap:12px; }
+  .stats { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; }
   .stat { background:#f8f9fc; border-radius:12px; padding:16px; }
+  .stat.focus { background:#eef4ff; border:1px solid #d8e4ff; }
   .stat span { color:var(--muted); font-size:13px; }
   .stat strong { display:block; margin-top:8px; font-size:27px; letter-spacing:-.5px; }
-  .stat small { color:var(--muted); font-size:12px; }
-  .table-head { display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:14px; }
+  .stat small { color:var(--muted); font-size:12px; display:block; margin-top:6px; }
+  .stat small b { color:var(--blue); }
+  .sync-head { display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:6px; }
+  .sync-form { display:grid; grid-template-columns:1.4fr 1.4fr auto auto; gap:10px; align-items:end; margin-top:14px; }
+  .status { font-size:12px; margin-top:10px; color:var(--muted); }
+  .status.ok { color:#1a7f37; } .status.err { color:#c43e3e; }
+  details { margin-top:12px; font-size:13px; color:var(--muted); }
+  summary { cursor:pointer; color:var(--blue); }
+  details pre { background:#f6f8fc; border:1px solid var(--line); border-radius:8px; padding:12px; overflow:auto; font-size:12px; color:var(--ink); }
+  .table-head { display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:14px; flex-wrap:wrap; }
   h2 { font-size:17px; margin:0; }
-  .actions { display:flex; gap:8px; }
+  .actions { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .actions select { width:auto; padding:9px 10px; font-size:13px; }
   .table-wrap { overflow-x:auto; }
   table { width:100%; border-collapse:collapse; min-width:560px; }
   th,td { padding:13px 10px; border-bottom:1px solid var(--line); text-align:left; font-size:14px; }
@@ -39,11 +49,15 @@
   .hours { color:var(--blue); font-weight:700; }
   .empty { color:var(--muted); text-align:center!important; padding:30px 10px; }
   .note { color:var(--muted); font-size:12px; line-height:1.7; margin-top:14px; }
-  @media(max-width:620px) {
+  @media(max-width:760px) {
     body { padding:22px 12px; }
     .panel { padding:17px; }
     .form { grid-template-columns:1fr 1fr; }
     .form button { grid-column:1/-1; }
+    .stats { grid-template-columns:1fr 1fr; }
+    .sync-form { grid-template-columns:1fr; }
+  }
+  @media(max-width:480px) {
     .stats { grid-template-columns:1fr; }
     .stat strong { font-size:24px; }
   }
@@ -52,7 +66,7 @@
 <body>
 <main class="app">
   <h1>加班时长统计</h1>
-  <div class="sub">记录每日实际离岗时间，自动统计加班时长</div>
+  <div class="sub">记录每日实际离岗时间，自动按月累计加班时长 · 配置云同步后多设备可见</div>
 
   <section class="panel">
     <div class="rules">
@@ -71,21 +85,66 @@
       </div>
       <button class="primary" id="addBtn">添加记录</button>
     </div>
-    <div class="note">统计规则：从 17:30 开始计算，每满 30 分钟计 0.5 小时，不足 30 分钟的部分不计入。例：17:50 = 0 小时；18:20 = 0.5 小时；18:30 = 1 小时。</div>
+    <div class="note">统计规则：从 17:30 起每满 30 分钟计 0.5 小时，不足 30 分钟不计。例：18:20 = 0.5 小时；18:30 = 1 小时；19:00 = 1.5 小时。同一日期再次添加会覆盖原记录。</div>
   </section>
 
   <section class="panel">
-    <div class="stats">
-      <div class="stat"><span>累计加班时长</span><strong id="totalHours">0 小时</strong><small>所有已记录日期</small></div>
-      <div class="stat"><span>加班天数</span><strong id="totalDays">0 天</strong><small>加班时长大于 0 的日期</small></div>
-      <div class="stat"><span>累计加班次数</span><strong id="totalUnits">0 个</strong><small>每个单位为 0.5 小时</small></div>
+    <div class="sync-head">
+      <h2>月度累计</h2>
+      <span class="note" style="margin:0" id="monthRange"></span>
     </div>
+    <div class="stats">
+      <div class="stat focus">
+        <span>本月累计加班</span>
+        <strong id="totalHours">0 小时</strong>
+        <small>上月加班：<b id="lastMonthHours">0 小时</b></small>
+      </div>
+      <div class="stat">
+        <span>本月加班天数</span>
+        <strong id="totalDays">0 天</strong>
+        <small>当月加班时长大于 0 的日期</small>
+      </div>
+      <div class="stat">
+        <span>本月加班单位</span>
+        <strong id="totalUnits">0 个</strong>
+        <small>每个单位为 0.5 小时</small>
+      </div>
+      <div class="stat">
+        <span>历史总累计</span>
+        <strong id="allTimeHours">0 小时</strong>
+        <small>全部月份合计</small>
+      </div>
+    </div>
+    <div class="note">每月 1 日起自动从零开始累计；上月数据保留在“上月加班”中供对照，历史明细仍可在下方查看。</div>
+  </section>
+
+  <section class="panel">
+    <div class="sync-head">
+      <h2>云同步设置</h2>
+      <span class="status" id="syncStatus">未配置云端，数据仅存本机</span>
+    </div>
+    <div class="sync-form">
+      <div><label for="sbUrl">Supabase Project URL</label><input id="sbUrl" type="text" placeholder="https://xxxx.supabase.co"></div>
+      <div><label for="sbKey">Publishable key（新版 sb_publishable_ 或旧版 anon key）</label><input id="sbKey" type="password" placeholder="sb_publishable_... 或 eyJ..."></div>
+      <button class="primary" id="saveCloudBtn">保存并连接</button>
+      <button class="secondary" id="refreshBtn">刷新云端</button>
+    </div>
+    <details>
+      <summary>如何获取这两项 &amp; 建表 SQL（点开）</summary>
+      <div class="note" style="margin-top:8px">
+        本页已内置云端配置：打开页面即自动连接同步，任何设备无需手动填写。<br>
+        如需更换云端项目，在上方填入新的 URL/key 点“保存并连接”即可覆盖。<br>
+        首次连接时若云端为空，本机已有记录会自动上传，不会丢失。
+      </div>
+      <pre id="sqlBox"></pre>
+    </details>
   </section>
 
   <section class="panel">
     <div class="table-head">
       <h2>加班明细</h2>
       <div class="actions">
+        <select id="monthFilter"><option value="all">全部月份</option></select>
         <button class="secondary" id="exportBtn">导出 CSV</button>
         <button class="secondary" id="clearBtn">清空记录</button>
       </div>
@@ -96,35 +155,176 @@
         <tbody id="recordsBody"><tr><td class="empty" colspan="5">暂无记录，添加第一条加班记录吧</td></tr></tbody>
       </table>
     </div>
-    <div class="note">记录自动保存在当前浏览器中。更换浏览器或清除浏览器数据后，记录可能无法保留，建议定期导出 CSV 备份。</div>
+    <div class="note">配置云同步后，所有设备共用同一份云端数据；切回页面或每 60 秒会自动拉取最新记录。</div>
   </section>
 </main>
 <script>
 (() => {
+  'use strict';
+
+  // ===== 零配置：已内置云端信息，打开页面即自动同步；如需更换可在页面设置里覆盖 =====
+  const HARDCODED = { url: 'https://ymqyizjyrbjvguxcbv.supabase.co', key: 'sb_publishable_PzYe7oJX18rlOoxd5o0tAw_H5Z9a9dY' };
   const STORAGE_KEY = 'overtime_records_v1';
+  const CONFIG_KEY  = 'overtime_cloud_config_v1';
+  const TABLE = 'overtime_records';
   const $ = id => document.getElementById(id);
+
+  const SQL = `create table if not exists ${TABLE} (
+  date text primary key,
+  time text not null,
+  hours numeric not null,
+  updated_at timestamptz default now()
+);
+alter table ${TABLE} enable row level security;
+grant all on ${TABLE} to anon, authenticated;
+drop policy if exists "anon_all" on ${TABLE};
+create policy "anon_all" on ${TABLE}
+  for all using (true) with check (true);`;
+  $('sqlBox').textContent = SQL;
+
   let records = [];
-  try { records = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]'); } catch (_) { records = []; }
+  let cloud = { url:'', key:'' };
+  let cloudReady = false;
+  let activeFilter = null;
 
-  const today = new Date();
-  const localDate = new Date(today.getTime() - today.getTimezoneOffset() * 60000).toISOString().slice(0,10);
-  $('workDate').value = localDate;
-
-  function calcHours(time) {
-    const [h, m] = time.split(':').map(Number);
-    const minutes = h * 60 + m - (17 * 60 + 30);
-    return minutes <= 0 ? 0 : Math.floor(minutes / 30) * 0.5;
+  function readCloudConfig() {
+    // 页面里手动保存的配置优先（可覆盖内置配置），其次用内置零配置
+    try {
+      const saved = JSON.parse(localStorage.getItem(CONFIG_KEY) || '{}');
+      if (saved && saved.url && saved.key) return saved;
+    } catch (_) {}
+    if (HARDCODED.url && HARDCODED.key) return { url: HARDCODED.url, key: HARDCODED.key };
+    return { url: '', key: '' };
   }
-  function fmt(value) {
-    return Number.isInteger(value) ? String(value) : value.toFixed(1);
+  function loadLocal() {
+    try { records = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]') || []; }
+    catch (_) { records = []; }
   }
-  function save() {
+  function saveLocal() {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(records));
-    render();
+  }
+  function setStatus(text, type) {
+    const el = $('syncStatus');
+    el.textContent = text;
+    el.className = 'status' + (type ? ' ' + type : '');
+  }
+
+  function fmt(v) { return Number.isInteger(v) ? String(v) : v.toFixed(1); }
+  function calcHours(time) {
+    const [h,m] = time.split(':').map(Number);
+    if (!Number.isFinite(h) || !Number.isFinite(m)) return 0;
+    const minutes = h*60 + m - (17*60+30);
+    return minutes <= 0 ? 0 : Math.floor(minutes/30)*0.5;
+  }
+  function monthOf(dateStr) { return String(dateStr).slice(0,7); }
+  function monthLabel(ym) { const [y,m] = ym.split('-'); return y + '年' + Number(m) + '月'; }
+  function localISODate() {
+    const d = new Date();
+    return new Date(d.getTime() - d.getTimezoneOffset()*60000).toISOString().slice(0,10);
+  }
+  function curMonth() { return localISODate().slice(0,7); }
+  function prevMonth(ym) {
+    const [y,m] = ym.split('-').map(Number);
+    const d = new Date(y, m-2, 1);
+    return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0');
+  }
+
+  // ===== 云端 API =====
+  function apiBase() { return String(cloud.url).replace(/\/+$/,'') + '/rest/v1/' + TABLE; }
+  function headers(extra) {
+    const h = {
+      'apikey': cloud.key,
+      'Content-Type': 'application/json'
+    };
+    // 旧版 anon key（eyJ... 的 JWT）才需要 Authorization: Bearer；
+    // 新版 Publishable key（sb_publishable_...）不是 JWT，只能放 apikey 头。
+    if (/^eyJ/.test(cloud.key)) {
+      h['Authorization'] = 'Bearer ' + cloud.key;
+    }
+    return Object.assign(h, extra || {});
+  }
+  async function cloudRequest(url, options) {
+    const res = await fetch(url, options);
+    if (!res.ok) {
+      const txt = await res.text().catch(() => '');
+      throw new Error('HTTP ' + res.status + (txt ? ' ' + txt.slice(0,120) : ''));
+    }
+    return res;
+  }
+  async function pullCloud(silent, migrateOnEmpty) {
+    if (!cloudReady) return;
+    try {
+      const res = await cloudRequest(apiBase() + '?select=date,time,hours&order=date.asc', { headers: headers() });
+      const data = await res.json();
+      if (migrateOnEmpty && (!Array.isArray(data) || data.length === 0) && records.length > 0) {
+        await pushAll();
+        setStatus('已将本机 ' + records.length + ' 条记录上传到云端 · ' + new Date().toLocaleTimeString(), 'ok');
+        render();
+        return;
+      }
+      records = Array.isArray(data) ? data.map(r => ({
+        id: r.date, date: r.date, time: r.time, hours: Number(r.hours) || 0
+      })) : [];
+      saveLocal();
+      render();
+      setStatus('已连接云端 · ' + records.length + ' 条记录 · 同步于 ' + new Date().toLocaleTimeString(), 'ok');
+    } catch (e) {
+      render();
+      setStatus('云端读取失败：' + e.message + '（当前显示本机记录）', 'err');
+      if (!silent) alert('无法连接云端，请检查 URL / key 或网络：\n' + e.message);
+    }
+  }
+  async function pushUpsert(rec) {
+    if (!cloudReady) return;
+    try {
+      await cloudRequest(apiBase(), {
+        method: 'POST',
+        headers: headers({ Prefer: 'resolution=merge-duplicates,return=minimal' }),
+        body: JSON.stringify({ date: rec.date, time: rec.time, hours: rec.hours })
+      });
+      setStatus('已同步到云端 · ' + new Date().toLocaleTimeString(), 'ok');
+    } catch (e) { setStatus('写入云端失败：' + e.message, 'err'); }
+  }
+  async function pushAll() {
+    if (!cloudReady || !records.length) return;
+    await cloudRequest(apiBase(), {
+      method: 'POST',
+      headers: headers({ Prefer: 'resolution=merge-duplicates,return=minimal' }),
+      body: JSON.stringify(records.map(r => ({ date:r.date, time:r.time, hours:r.hours })))
+    });
+  }
+  async function pushDelete(date) {
+    if (!cloudReady) return;
+    try {
+      await cloudRequest(apiBase() + '?date=eq.' + encodeURIComponent(date), { method:'DELETE', headers: headers() });
+      setStatus('已从云端删除 · ' + new Date().toLocaleTimeString(), 'ok');
+    } catch (e) { setStatus('云端删除失败：' + e.message, 'err'); }
+  }
+  async function pushClear() {
+    if (!cloudReady) return;
+    try {
+      await cloudRequest(apiBase() + '?date=gte.1900-01-01', { method:'DELETE', headers: headers() });
+      setStatus('云端已清空 · ' + new Date().toLocaleTimeString(), 'ok');
+    } catch (e) { setStatus('云端清空失败：' + e.message, 'err'); }
+  }
+
+  // ===== 渲染 =====
+  function buildMonthFilter() {
+    const sel = $('monthFilter');
+    const months = [...new Set(records.map(r => monthOf(r.date)))].sort().reverse();
+    if (activeFilter === null) {
+      activeFilter = records.some(r => monthOf(r.date) === curMonth()) ? curMonth() : 'all';
+    }
+    sel.innerHTML = '<option value="all">全部月份</option>' +
+      months.map(m => '<option value="' + m + '">' + monthLabel(m) + '</option>').join('');
+    sel.value = [...sel.options].some(o => o.value === activeFilter) ? activeFilter : 'all';
+    activeFilter = sel.value;
   }
   function render() {
+    buildMonthFilter();
+    const shown = activeFilter === 'all' ? records : records.filter(r => monthOf(r.date) === activeFilter);
+    const sorted = [...shown].sort((a,b) => b.date.localeCompare(a.date));
     const body = $('recordsBody');
-    const sorted = [...records].sort((a,b) => b.date.localeCompare(a.date));
     if (!sorted.length) {
       body.innerHTML = '<tr><td class="empty" colspan="5">暂无记录，添加第一条加班记录吧</td></tr>';
     } else {
@@ -132,50 +332,107 @@
         <tr>
           <td>${r.date}</td><td>17:30</td><td>${r.time}</td>
           <td class="hours">${fmt(r.hours)} 小时</td>
-          <td><button class="danger" data-delete="${r.id}">删除</button></td>
+          <td><button class="danger" data-delete="${r.date}">删除</button></td>
         </tr>`).join('');
     }
-    const total = records.reduce((sum,r) => sum + r.hours, 0);
+    const cm = curMonth(), pm = prevMonth(cm);
+    const cur = records.filter(r => monthOf(r.date) === cm);
+    const last = records.filter(r => monthOf(r.date) === pm);
+    const total = cur.reduce((s,r) => s + r.hours, 0);
+    const lastTotal = last.reduce((s,r) => s + r.hours, 0);
+    const allTotal = records.reduce((s,r) => s + r.hours, 0);
+    $('monthRange').textContent = '当前 ' + monthLabel(cm) + ' · 对比 ' + monthLabel(pm);
     $('totalHours').textContent = fmt(total) + ' 小时';
-    $('totalDays').textContent = records.filter(r => r.hours > 0).length + ' 天';
+    $('lastMonthHours').textContent = fmt(lastTotal) + ' 小时';
+    $('totalDays').textContent = cur.filter(r => r.hours > 0).length + ' 天';
     $('totalUnits').textContent = fmt(total / 0.5) + ' 个';
+    $('allTimeHours').textContent = fmt(allTotal) + ' 小时';
   }
 
-  $('addBtn').addEventListener('click', () => {
+  // ===== 事件 =====
+  $('addBtn').addEventListener('click', async () => {
     const date = $('workDate').value;
     const time = $('leaveTime').value;
     if (!date || !time) { alert('请填写日期和实际离岗时间'); return; }
-    if (records.some(r => r.date === date)) {
-      if (!confirm('该日期已有记录，是否覆盖原记录？')) return;
-      records = records.filter(r => r.date !== date);
-    }
-    records.push({ id: Date.now().toString(36) + Math.random().toString(36).slice(2,7), date, time, hours: calcHours(time) });
-    save();
+    const rec = { id: date, date, time, hours: calcHours(time) };
+    if (records.some(r => r.date === date) && !confirm('该日期已有记录，是否覆盖原记录？')) return;
+    records = records.filter(r => r.date !== date);
+    records.push(rec);
+    saveLocal();
+    activeFilter = monthOf(date);
+    render();
+    await pushUpsert(rec);
   });
 
-  $('recordsBody').addEventListener('click', e => {
-    const id = e.target.dataset.delete;
-    if (!id) return;
-    records = records.filter(r => r.id !== id);
-    save();
+  $('recordsBody').addEventListener('click', async e => {
+    const date = e.target.dataset.delete;
+    if (!date || !confirm('确定删除 ' + date + ' 的记录吗？')) return;
+    records = records.filter(r => r.date !== date);
+    saveLocal();
+    render();
+    await pushDelete(date);
   });
 
-  $('clearBtn').addEventListener('click', () => {
+  $('clearBtn').addEventListener('click', async () => {
     if (!records.length) return;
-    if (confirm('确定清空全部加班记录吗？此操作无法撤销。')) { records = []; save(); }
+    if (!confirm('确定清空全部加班记录吗？此操作会同步删除云端数据，无法撤销。')) return;
+    records = [];
+    saveLocal();
+    render();
+    await pushClear();
   });
+
+  $('monthFilter').addEventListener('change', e => { activeFilter = e.target.value; render(); });
 
   $('exportBtn').addEventListener('click', () => {
     if (!records.length) { alert('暂无记录可导出'); return; }
     const rows = [['日期','标准下班时间','实际离岗时间','加班时长(小时)'],
       ...[...records].sort((a,b) => a.date.localeCompare(b.date)).map(r => [r.date,'17:30',r.time,r.hours])];
-    const csv = '\uFEFF' + rows.map(row => row.map(v => `"${String(v).replace(/"/g,'""')}"`).join(',')).join('\r\n');
+    const csv = '\uFEFF' + rows.map(row => row.map(v => '"' + String(v).replace(/"/g,'""') + '"').join(',')).join('\r\n');
     const blob = new Blob([csv], {type:'text/csv;charset=utf-8;'});
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a'); a.href = url; a.download = '加班统计.csv'; a.click();
     URL.revokeObjectURL(url);
   });
-  render();
+
+  $('saveCloudBtn').addEventListener('click', async () => {
+    const url = $('sbUrl').value.trim().replace(/\/+$/,'');
+    const key = $('sbKey').value.trim();
+    if (!url || !key) { alert('请填写 Supabase URL 和 key'); return; }
+    cloud = { url, key };
+    localStorage.setItem(CONFIG_KEY, JSON.stringify(cloud));
+    cloudReady = true;
+    setStatus('正在连接云端…');
+    await pullCloud(false, true);
+  });
+
+  $('refreshBtn').addEventListener('click', async () => {
+    if (!cloudReady) { alert('请先在上方配置并连接云同步'); return; }
+    await pullCloud(false);
+  });
+
+  // ===== 初始化 =====
+  $('workDate').value = localISODate();
+  loadLocal();
+  cloud = readCloudConfig();
+  if (cloud.url && cloud.key) {
+    $('sbUrl').value = cloud.url;
+    $('sbKey').value = cloud.key;
+    cloudReady = true;
+    render();
+    setStatus('正在连接云端…');
+    pullCloud(true);
+  } else {
+    setStatus('未配置云端，数据仅存本机');
+    render();
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && cloudReady) pullCloud(true);
+  });
+  setInterval(() => {
+    if (document.visibilityState === 'visible' && cloudReady) pullCloud(true);
+  }, 60000);
 })();
 </script>
 </body>
