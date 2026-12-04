@@ -166,6 +166,7 @@
   const HARDCODED = { url: 'https://ymqyizjyrbjvguxcbv.supabase.co', key: 'sb_publishable_PzYe7oJX18rlOoxd5o0tAw_H5Z9a9dY' };
   const STORAGE_KEY = 'overtime_records_v1';
   const CONFIG_KEY  = 'overtime_cloud_config_v1';
+  const INIT_FLAG   = 'overtime_cloud_inited_v1';
   const TABLE = 'overtime_records';
   const $ = id => document.getElementById(id);
 
@@ -257,9 +258,15 @@ create policy "anon_all" on ${TABLE}
       const res = await cloudRequest(apiBase() + '?select=date,time,hours&order=date.asc', { headers: headers() });
       const data = await res.json();
       if (migrateOnEmpty && (!Array.isArray(data) || data.length === 0) && records.length > 0) {
+        // 云端为空且本机有记录：把本机记录上传云端（按日期去重，同日保留最后一条）
+        const uniq = {};
+        records.forEach(r => { uniq[r.date] = r; });
+        records = Object.values(uniq);
         await pushAll();
         setStatus('已将本机 ' + records.length + ' 条记录上传到云端 · ' + new Date().toLocaleTimeString(), 'ok');
+        saveLocal();
         render();
+        localStorage.setItem(INIT_FLAG, '1');
         return;
       }
       records = Array.isArray(data) ? data.map(r => ({
@@ -268,6 +275,7 @@ create policy "anon_all" on ${TABLE}
       saveLocal();
       render();
       setStatus('已连接云端 · ' + records.length + ' 条记录 · 同步于 ' + new Date().toLocaleTimeString(), 'ok');
+      localStorage.setItem(INIT_FLAG, '1');
     } catch (e) {
       render();
       setStatus('云端读取失败：' + e.message + '（当前显示本机记录）', 'err');
@@ -421,7 +429,9 @@ create policy "anon_all" on ${TABLE}
     cloudReady = true;
     render();
     setStatus('正在连接云端…');
-    pullCloud(true);
+    // 首次自动连接时允许迁移本机记录（成功后记住，避免以后误回传）
+    const first = !localStorage.getItem(INIT_FLAG);
+    pullCloud(true, first);
   } else {
     setStatus('未配置云端，数据仅存本机');
     render();
