@@ -73,6 +73,7 @@
       <div class="rule"><span>标准上班时间</span><strong>08:30</strong></div>
       <div class="rule"><span>标准下班时间</span><strong>17:30</strong></div>
       <div class="rule"><span>加班统计单位</span><strong>每 30 分钟</strong></div>
+      <div class="rule"><span>周末午休扣除</span><strong>12:00～13:00</strong></div>
     </div>
     <div class="form">
       <div>
@@ -89,7 +90,7 @@
       </div>
       <button class="primary" id="addBtn">添加记录</button>
     </div>
-    <div class="note">统计规则：标准下班时间为 17:30，从该时间起每满 30 分钟计 0.5 小时，不足 30 分钟不计。实际上班时间按当天实际情况记录，不改变加班起算时间。</div>
+    <div class="note">统计规则：① 工作日以 17:30 起算，每满 30 分钟计 0.5 小时，不足 30 分钟不计（如 18:20 计 0.5 小时，18:30 计 1 小时，17:50 不计）；实际上班时间按当天实际情况记录，不改变加班起算时间。② 周末（周六、周日）按全天工时计入，计算区间为 08:30～17:30 内的实际上班至实际离岗时长，扣除 12:00～13:00 午休重叠部分，全天最多 8 小时，同样按每 30 分钟向下取整。</div>
   </section>
 
   <section class="panel">
@@ -134,9 +135,9 @@
       <button class="secondary" id="refreshBtn">刷新云端</button>
     </div>
     <details>
-      <summary>云同步字段升级 SQL（点开执行一次）</summary>
+      <summary>云同步字段升级 SQL（如云端报缺少 work_start / work_end 字段时执行一次）</summary>
       <div class="note" style="margin-top:8px">
-        当前云端报错是数据表缺少 work_start 字段，并非账号或网络连接失败。请复制下方 SQL，在 Supabase 项目的 SQL Editor 中执行一次，再回到本页点击“刷新云端”。已有历史记录不会被删除；旧记录会默认补为 08:30 上班、17:30 下班。
+        如同步状态提示云端表缺少 work_start / work_end 字段，请复制下方 SQL，在 Supabase 项目的 SQL Editor 中执行一次，再回到本页点击“刷新云端”。已有历史记录不会被删除；旧记录会默认补为 08:30 上班、17:30 下班。
       </div>
       <pre id="sqlBox"></pre>
     </details>
@@ -195,6 +196,9 @@ alter table public.overtime_records
   function loadLocal() {
     try { records = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]') || []; }
     catch (_) { records = []; }
+    records = records.map(r => Object.assign({}, r, {
+      hours: calcHours(r.date, r.time, r.workStart, r.workEnd)
+    }));
   }
   function saveLocal() {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(records));
@@ -206,12 +210,41 @@ alter table public.overtime_records
   }
 
   function fmt(v) { return Number.isInteger(v) ? String(v) : v.toFixed(1); }
-  function calcHours(time, standardEnd) {
-    const [h,m] = String(time).split(':').map(Number);
-    const [eh,em] = String(standardEnd || '17:30').split(':').map(Number);
-    if (![h,m,eh,em].every(Number.isFinite)) return 0;
-    const minutes = h*60 + m - (eh*60+em);
+  function toMinutes(t) {
+    const parts = String(t || '').split(':').map(Number);
+    if (parts.length < 2 || !parts.every(Number.isFinite)) return null;
+    return parts[0]*60 + parts[1];
+  }
+  function isWeekend(dateStr) {
+    const [y,m,d] = String(dateStr || '').split('-').map(Number);
+    if (![y,m,d].every(Number.isFinite)) return false;
+    const day = new Date(y, m-1, d).getDay();
+    return day === 0 || day === 6;
+  }
+  function floorHalfHour(minutes) {
     return minutes <= 0 ? 0 : Math.floor(minutes/30)*0.5;
+  }
+  // 统一计算「计入时长」：
+  // 工作日：17:30 起每满 30 分钟计 0.5 小时，不足不计；实际上班时间不改变起算点。
+  // 周末：08:30～17:30 区间内的实际工作时长，扣 12:00～13:00 午休，封顶 8 小时，按半小时向下取整。
+  function calcHours(dateStr, leaveTime, workStart, standardEnd) {
+    const leave = toMinutes(leaveTime);
+    if (leave === null) return 0;
+    if (isWeekend(dateStr)) {
+      const start = toMinutes(workStart || '08:30');
+      if (start === null) return 0;
+      const a = Math.max(start, 8*60+30);
+      const b = Math.min(leave, 17*60+30);
+      if (b <= a) return 0;
+      const lunchOverlap = Math.max(0, Math.min(b, 13*60) - Math.max(a, 12*60));
+      return Math.min(8, floorHalfHour(b - a - lunchOverlap));
+    }
+    const end = toMinutes(standardEnd || '17:30');
+    if (end === null) return 0;
+    return floorHalfHour(leave - end);
+  }
+  function escapeHtml(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   }
   function cloudErrorMessage(error) {
     const msg = error && error.message ? error.message : String(error);
@@ -272,10 +305,15 @@ alter table public.overtime_records
         localStorage.setItem(INIT_FLAG, '1');
         return;
       }
-      records = Array.isArray(data) ? data.map(r => ({
-        id: r.date, date: r.date, time: r.time, hours: Number(r.hours) || 0,
-        workStart: r.work_start || '08:30', workEnd: r.work_end || '17:30'
-      })) : [];
+      records = Array.isArray(data) ? data.map(r => {
+        const workStart = r.work_start || '08:30';
+        const workEnd = r.work_end || '17:30';
+        return {
+          id: r.date, date: r.date, time: r.time,
+          hours: calcHours(r.date, r.time, workStart, workEnd),
+          workStart, workEnd
+        };
+      }) : [];
       saveLocal();
       render();
       setStatus('已连接云端 · ' + records.length + ' 条记录 · 同步于 ' + new Date().toLocaleTimeString(), 'ok');
@@ -339,13 +377,13 @@ alter table public.overtime_records
     const sorted = [...shown].sort((a,b) => b.date.localeCompare(a.date));
     const body = $('recordsBody');
     if (!sorted.length) {
-      body.innerHTML = '<tr><td class="empty" colspan="5">暂无记录，添加第一条加班记录吧</td></tr>';
+      body.innerHTML = '<tr><td class="empty" colspan="6">暂无记录，添加第一条加班记录吧</td></tr>';
     } else {
       body.innerHTML = sorted.map(r => `
         <tr>
-          <td>${r.date}</td><td>${r.workStart || '08:30'}</td><td>${r.workEnd || '17:30'}</td><td>${r.time}</td>
+          <td>${escapeHtml(r.date)}</td><td>${escapeHtml(r.workStart || '08:30')}</td><td>${escapeHtml(r.workEnd || '17:30')}</td><td>${escapeHtml(r.time)}</td>
           <td class="hours">${fmt(r.hours)} 小时</td>
-          <td><button class="danger" data-delete="${r.date}">删除</button></td>
+          <td><button class="danger" data-delete="${escapeHtml(r.date)}">删除</button></td>
         </tr>`).join('');
     }
     const cm = curMonth(), pm = prevMonth(cm);
@@ -369,7 +407,7 @@ alter table public.overtime_records
     const workStart = $('startTime').value;
     const workEnd = '17:30';
     if (!date || !time || !workStart) { alert('请填写加班日期、实际上班时间和实际离岗时间'); return; }
-    const rec = { id:date, date, time, workStart, workEnd, hours:calcHours(time, workEnd) };
+    const rec = { id:date, date, time, workStart, workEnd, hours:calcHours(date, time, workStart, workEnd) };
     if (records.some(r => r.date === date) && !confirm('该日期已有记录，是否覆盖原记录？')) return;
     records = records.filter(r => r.date !== date);
     records.push(rec);
