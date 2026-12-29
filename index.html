@@ -17,6 +17,8 @@
   .rule span { display:block; color:var(--muted); font-size:12px; margin-bottom:5px; }
   .rule strong { font-size:18px; }
   .form { display:grid; grid-template-columns:1fr 1fr auto; gap:12px; align-items:end; }
+  .work-time-settings { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:16px; padding:14px; border:1px solid #e6eaf0; border-radius:12px; background:#fafbfe; }
+  .work-time-settings .hint { grid-column:1/-1; margin:0; color:var(--muted); font-size:12px; line-height:1.6; }
   label { display:block; font-size:13px; color:#596579; margin-bottom:7px; }
   input, select { width:100%; padding:11px 12px; border:1px solid #d9dee7; border-radius:9px; font-size:15px; color:var(--ink); background:white; }
   button { border:0; border-radius:9px; padding:12px 18px; font-size:14px; font-weight:600; cursor:pointer; }
@@ -54,6 +56,7 @@
     .panel { padding:17px; }
     .form { grid-template-columns:1fr 1fr; }
     .form button { grid-column:1/-1; }
+    .work-time-settings { grid-template-columns:1fr 1fr; }
     .stats { grid-template-columns:1fr 1fr; }
     .sync-form { grid-template-columns:1fr; }
   }
@@ -85,7 +88,12 @@
       </div>
       <button class="primary" id="addBtn">添加记录</button>
     </div>
-    <div class="note">统计规则：从 17:30 起每满 30 分钟计 0.5 小时，不足 30 分钟不计。例：18:20 = 0.5 小时；18:30 = 1 小时；19:00 = 1.5 小时。同一日期再次添加会覆盖原记录。</div>
+    <div class="work-time-settings">
+      <div><label for="startTime">实际上班时间</label><input id="startTime" type="time" value="08:30"></div>
+      <div><label for="endTime">标准下班时间</label><input id="endTime" type="time" value="17:30"></div>
+      <p class="hint">可按当天实际情况自由调整，例如周末 10:00 上班、16:00 下班。每个日期单独保存，不会影响其他日期。</p>
+    </div>
+    <div class="note" id="calcRule">统计规则：从当天设置的标准下班时间起，每满 30 分钟计 0.5 小时，不足 30 分钟不计。</div>
   </section>
 
   <section class="panel">
@@ -174,8 +182,12 @@
   date text primary key,
   time text not null,
   hours numeric not null,
+  work_start text not null default '08:30',
+  work_end text not null default '17:30',
   updated_at timestamptz default now()
 );
+alter table ${TABLE} add column if not exists work_start text not null default '08:30';
+alter table ${TABLE} add column if not exists work_end text not null default '17:30';
 alter table ${TABLE} enable row level security;
 grant all on ${TABLE} to anon, authenticated;
 drop policy if exists "anon_all" on ${TABLE};
@@ -211,11 +223,15 @@ create policy "anon_all" on ${TABLE}
   }
 
   function fmt(v) { return Number.isInteger(v) ? String(v) : v.toFixed(1); }
-  function calcHours(time) {
-    const [h,m] = time.split(':').map(Number);
-    if (!Number.isFinite(h) || !Number.isFinite(m)) return 0;
-    const minutes = h*60 + m - (17*60+30);
+  function calcHours(time, standardEnd) {
+    const [h,m] = String(time).split(':').map(Number);
+    const [eh,em] = String(standardEnd || '17:30').split(':').map(Number);
+    if (![h,m,eh,em].every(Number.isFinite)) return 0;
+    const minutes = h*60 + m - (eh*60+em);
     return minutes <= 0 ? 0 : Math.floor(minutes/30)*0.5;
+  }
+  function updateCalcRule() {
+    $('calcRule').textContent = '统计规则：从当天设置的标准下班时间 ' + ($('endTime').value || '17:30') + ' 起每满 30 分钟计 0.5 小时，不足 30 分钟不计。';
   }
   function monthOf(dateStr) { return String(dateStr).slice(0,7); }
   function monthLabel(ym) { const [y,m] = ym.split('-'); return y + '年' + Number(m) + '月'; }
@@ -255,7 +271,7 @@ create policy "anon_all" on ${TABLE}
   async function pullCloud(silent, migrateOnEmpty) {
     if (!cloudReady) return;
     try {
-      const res = await cloudRequest(apiBase() + '?select=date,time,hours&order=date.asc', { headers: headers() });
+      const res = await cloudRequest(apiBase() + '?select=date,time,hours,work_start,work_end&order=date.asc', { headers: headers() });
       const data = await res.json();
       if (migrateOnEmpty && (!Array.isArray(data) || data.length === 0) && records.length > 0) {
         // 云端为空且本机有记录：把本机记录上传云端（按日期去重，同日保留最后一条）
@@ -270,7 +286,8 @@ create policy "anon_all" on ${TABLE}
         return;
       }
       records = Array.isArray(data) ? data.map(r => ({
-        id: r.date, date: r.date, time: r.time, hours: Number(r.hours) || 0
+        id: r.date, date: r.date, time: r.time, hours: Number(r.hours) || 0,
+        workStart: r.work_start || '08:30', workEnd: r.work_end || '17:30'
       })) : [];
       saveLocal();
       render();
@@ -288,7 +305,7 @@ create policy "anon_all" on ${TABLE}
       await cloudRequest(apiBase(), {
         method: 'POST',
         headers: headers({ Prefer: 'resolution=merge-duplicates,return=minimal' }),
-        body: JSON.stringify({ date: rec.date, time: rec.time, hours: rec.hours })
+        body: JSON.stringify({ date:rec.date, time:rec.time, hours:rec.hours, work_start:rec.workStart || '08:30', work_end:rec.workEnd || '17:30' })
       });
       setStatus('已同步到云端 · ' + new Date().toLocaleTimeString(), 'ok');
     } catch (e) { setStatus('写入云端失败：' + e.message, 'err'); }
@@ -298,7 +315,7 @@ create policy "anon_all" on ${TABLE}
     await cloudRequest(apiBase(), {
       method: 'POST',
       headers: headers({ Prefer: 'resolution=merge-duplicates,return=minimal' }),
-      body: JSON.stringify(records.map(r => ({ date:r.date, time:r.time, hours:r.hours })))
+      body: JSON.stringify(records.map(r => ({ date:r.date, time:r.time, hours:r.hours, work_start:r.workStart || '08:30', work_end:r.workEnd || '17:30' })))
     });
   }
   async function pushDelete(date) {
@@ -338,7 +355,7 @@ create policy "anon_all" on ${TABLE}
     } else {
       body.innerHTML = sorted.map(r => `
         <tr>
-          <td>${r.date}</td><td>17:30</td><td>${r.time}</td>
+          <td>${r.date}</td><td>${r.workStart || '08:30'}–${r.workEnd || '17:30'}</td><td>${r.time}</td>
           <td class="hours">${fmt(r.hours)} 小时</td>
           <td><button class="danger" data-delete="${r.date}">删除</button></td>
         </tr>`).join('');
@@ -361,8 +378,10 @@ create policy "anon_all" on ${TABLE}
   $('addBtn').addEventListener('click', async () => {
     const date = $('workDate').value;
     const time = $('leaveTime').value;
-    if (!date || !time) { alert('请填写日期和实际离岗时间'); return; }
-    const rec = { id: date, date, time, hours: calcHours(time) };
+    const workStart = $('startTime').value;
+    const workEnd = $('endTime').value;
+    if (!date || !time || !workStart || !workEnd) { alert('请填写日期、实际上班时间、标准下班时间和实际离岗时间'); return; }
+    const rec = { id:date, date, time, workStart, workEnd, hours:calcHours(time, workEnd) };
     if (records.some(r => r.date === date) && !confirm('该日期已有记录，是否覆盖原记录？')) return;
     records = records.filter(r => r.date !== date);
     records.push(rec);
@@ -394,8 +413,8 @@ create policy "anon_all" on ${TABLE}
 
   $('exportBtn').addEventListener('click', () => {
     if (!records.length) { alert('暂无记录可导出'); return; }
-    const rows = [['日期','标准下班时间','实际离岗时间','加班时长(小时)'],
-      ...[...records].sort((a,b) => a.date.localeCompare(b.date)).map(r => [r.date,'17:30',r.time,r.hours])];
+    const rows = [['日期','实际上班时间','标准下班时间','实际离岗时间','加班时长(小时)'],
+      ...[...records].sort((a,b) => a.date.localeCompare(b.date)).map(r => [r.date,r.workStart || '08:30',r.workEnd || '17:30',r.time,r.hours])];
     const csv = '\uFEFF' + rows.map(row => row.map(v => '"' + String(v).replace(/"/g,'""') + '"').join(',')).join('\r\n');
     const blob = new Blob([csv], {type:'text/csv;charset=utf-8;'});
     const url = URL.createObjectURL(blob);
@@ -421,6 +440,14 @@ create policy "anon_all" on ${TABLE}
 
   // ===== 初始化 =====
   $('workDate').value = localISODate();
+  $('workDate').addEventListener('change', () => {
+    const existing = records.find(r => r.date === $('workDate').value);
+    $('startTime').value = existing?.workStart || '08:30';
+    $('endTime').value = existing?.workEnd || '17:30';
+    $('leaveTime').value = existing?.time || $('endTime').value;
+    updateCalcRule();
+  });
+  $('endTime').addEventListener('change', updateCalcRule);
   loadLocal();
   cloud = readCloudConfig();
   if (cloud.url && cloud.key) {
