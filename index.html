@@ -123,7 +123,7 @@
       </div>
       <button class="primary" id="addBtn">添加记录</button>
     </div>
-    <div class="note">统计规则：① 工作日以 17:30 起算，每满 30 分钟计 0.5 小时，不足 30 分钟不计（如 18:20 计 0.5 小时，18:30 计 1 小时，17:50 不计）；实际上班时间按当天实际情况记录，不改变加班起算时间。② 周末（周六、周日）按全天工时计入，计算区间为 08:30～17:30 内的实际上班至实际离岗时长，扣除 12:00～13:00 午休重叠部分，全天最多 8 小时，同样按每 30 分钟向下取整。</div>
+    <div class="note">统计规则：① 工作日以 17:30 起算，每满 30 分钟计 0.5 小时，不足 30 分钟不计（如 18:20 计 0.5 小时，18:30 计 1 小时，17:50 不计）；实际上班时间按当天实际情况记录，不改变加班起算时间。② 周末（周六、周日）按全天工时计入，取实际上班至实际离岗的时长，扣除 12:00～13:00 午休重叠部分，全天最多 8 小时，同样按每 30 分钟向下取整（如 14:13～20:00 计 5.5 小时）。</div>
   </section>
 
   <section class="panel">
@@ -280,18 +280,15 @@ alter table public.overtime_records
   }
   // 统一计算「计入时长」：
   // 工作日：17:30 起每满 30 分钟计 0.5 小时，不足不计；实际上班时间不改变起算点。
-  // 周末：08:30～17:30 区间内的实际工作时长，扣 12:00～13:00 午休，封顶 8 小时，按半小时向下取整。
+  // 周末：实际上班至实际离岗时长，扣 12:00～13:00 午休重叠部分，封顶 8 小时，按半小时向下取整。
   function calcHours(dateStr, leaveTime, workStart, standardEnd) {
     const leave = toMinutes(leaveTime);
     if (leave === null) return 0;
     if (isWeekend(dateStr)) {
       const start = toMinutes(workStart || '08:30');
-      if (start === null) return 0;
-      const a = Math.max(start, 8*60+30);
-      const b = Math.min(leave, 17*60+30);
-      if (b <= a) return 0;
-      const lunchOverlap = Math.max(0, Math.min(b, 13*60) - Math.max(a, 12*60));
-      return Math.min(8, floorHalfHour(b - a - lunchOverlap));
+      if (start === null || leave <= start) return 0;
+      const lunchOverlap = Math.max(0, Math.min(leave, 13*60) - Math.max(start, 12*60));
+      return Math.min(8, floorHalfHour(leave - start - lunchOverlap));
     }
     const end = toMinutes(standardEnd || '17:30');
     if (end === null) return 0;
