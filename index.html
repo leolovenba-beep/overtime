@@ -16,9 +16,7 @@
   .rule { background:#f5f8ff; border-radius:10px; padding:12px 15px; flex:1; min-width:130px; }
   .rule span { display:block; color:var(--muted); font-size:12px; margin-bottom:5px; }
   .rule strong { font-size:18px; }
-  .form { display:grid; grid-template-columns:1fr 1fr auto; gap:12px; align-items:end; }
-  .work-time-settings { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:16px; padding:14px; border:1px solid #e6eaf0; border-radius:12px; background:#fafbfe; }
-  .work-time-settings .hint { grid-column:1/-1; margin:0; color:var(--muted); font-size:12px; line-height:1.6; }
+  .form { display:grid; grid-template-columns:1fr 1fr 1fr auto; gap:12px; align-items:end; }
   label { display:block; font-size:13px; color:#596579; margin-bottom:7px; }
   input, select { width:100%; padding:11px 12px; border:1px solid #d9dee7; border-radius:9px; font-size:15px; color:var(--ink); background:white; }
   button { border:0; border-radius:9px; padding:12px 18px; font-size:14px; font-weight:600; cursor:pointer; }
@@ -56,7 +54,6 @@
     .panel { padding:17px; }
     .form { grid-template-columns:1fr 1fr; }
     .form button { grid-column:1/-1; }
-    .work-time-settings { grid-template-columns:1fr 1fr; }
     .stats { grid-template-columns:1fr 1fr; }
     .sync-form { grid-template-columns:1fr; }
   }
@@ -83,17 +80,16 @@
         <input id="workDate" type="date">
       </div>
       <div>
+        <label for="startTime">实际上班时间</label>
+        <input id="startTime" type="time" value="08:30">
+      </div>
+      <div>
         <label for="leaveTime">实际离岗时间</label>
         <input id="leaveTime" type="time" value="17:30">
       </div>
       <button class="primary" id="addBtn">添加记录</button>
     </div>
-    <div class="work-time-settings">
-      <div><label for="startTime">实际上班时间</label><input id="startTime" type="time" value="08:30"></div>
-      <div><label for="endTime">标准下班时间</label><input id="endTime" type="time" value="17:30"></div>
-      <p class="hint">可按当天实际情况自由调整，例如周末 10:00 上班、16:00 下班。每个日期单独保存，不会影响其他日期。</p>
-    </div>
-    <div class="note" id="calcRule">统计规则：从当天设置的标准下班时间起，每满 30 分钟计 0.5 小时，不足 30 分钟不计。</div>
+    <div class="note">统计规则：标准下班时间为 17:30，从该时间起每满 30 分钟计 0.5 小时，不足 30 分钟不计。实际上班时间按当天实际情况记录，不改变加班起算时间。</div>
   </section>
 
   <section class="panel">
@@ -138,11 +134,9 @@
       <button class="secondary" id="refreshBtn">刷新云端</button>
     </div>
     <details>
-      <summary>如何获取这两项 &amp; 建表 SQL（点开）</summary>
+      <summary>云同步字段升级 SQL（点开执行一次）</summary>
       <div class="note" style="margin-top:8px">
-        本页已内置云端配置：打开页面即自动连接同步，任何设备无需手动填写。<br>
-        如需更换云端项目，在上方填入新的 URL/key 点“保存并连接”即可覆盖。<br>
-        首次连接时若云端为空，本机已有记录会自动上传，不会丢失。
+        当前云端报错是数据表缺少 work_start 字段，并非账号或网络连接失败。请复制下方 SQL，在 Supabase 项目的 SQL Editor 中执行一次，再回到本页点击“刷新云端”。已有历史记录不会被删除；旧记录会默认补为 08:30 上班、17:30 下班。
       </div>
       <pre id="sqlBox"></pre>
     </details>
@@ -159,8 +153,8 @@
     </div>
     <div class="table-wrap">
       <table>
-        <thead><tr><th>日期</th><th>标准下班</th><th>实际离岗</th><th>加班时长</th><th>操作</th></tr></thead>
-        <tbody id="recordsBody"><tr><td class="empty" colspan="5">暂无记录，添加第一条加班记录吧</td></tr></tbody>
+        <thead><tr><th>日期</th><th>实际上班</th><th>标准下班</th><th>实际离岗</th><th>加班时长</th><th>操作</th></tr></thead>
+        <tbody id="recordsBody"><tr><td class="empty" colspan="6">暂无记录，添加第一条加班记录吧</td></tr></tbody>
       </table>
     </div>
     <div class="note">配置云同步后，所有设备共用同一份云端数据；切回页面或每 60 秒会自动拉取最新记录。</div>
@@ -178,21 +172,10 @@
   const TABLE = 'overtime_records';
   const $ = id => document.getElementById(id);
 
-  const SQL = `create table if not exists ${TABLE} (
-  date text primary key,
-  time text not null,
-  hours numeric not null,
-  work_start text not null default '08:30',
-  work_end text not null default '17:30',
-  updated_at timestamptz default now()
-);
-alter table ${TABLE} add column if not exists work_start text not null default '08:30';
-alter table ${TABLE} add column if not exists work_end text not null default '17:30';
-alter table ${TABLE} enable row level security;
-grant all on ${TABLE} to anon, authenticated;
-drop policy if exists "anon_all" on ${TABLE};
-create policy "anon_all" on ${TABLE}
-  for all using (true) with check (true);`;
+  const SQL = `alter table public.overtime_records
+  add column if not exists work_start text not null default '08:30';
+alter table public.overtime_records
+  add column if not exists work_end text not null default '17:30';`;
   $('sqlBox').textContent = SQL;
 
   let records = [];
@@ -230,8 +213,12 @@ create policy "anon_all" on ${TABLE}
     const minutes = h*60 + m - (eh*60+em);
     return minutes <= 0 ? 0 : Math.floor(minutes/30)*0.5;
   }
-  function updateCalcRule() {
-    $('calcRule').textContent = '统计规则：从当天设置的标准下班时间 ' + ($('endTime').value || '17:30') + ' 起每满 30 分钟计 0.5 小时，不足 30 分钟不计。';
+  function cloudErrorMessage(error) {
+    const msg = error && error.message ? error.message : String(error);
+    if (/42703|work_start|work_end|column .* does not exist/i.test(msg)) {
+      return '云端数据表缺少 work_start / work_end 字段。请展开“云同步字段升级 SQL”，在 Supabase SQL Editor 执行后再点“刷新云端”。';
+    }
+    return msg;
   }
   function monthOf(dateStr) { return String(dateStr).slice(0,7); }
   function monthLabel(ym) { const [y,m] = ym.split('-'); return y + '年' + Number(m) + '月'; }
@@ -295,8 +282,9 @@ create policy "anon_all" on ${TABLE}
       localStorage.setItem(INIT_FLAG, '1');
     } catch (e) {
       render();
-      setStatus('云端读取失败：' + e.message + '（当前显示本机记录）', 'err');
-      if (!silent) alert('无法连接云端，请检查 URL / key 或网络：\n' + e.message);
+      const detail = cloudErrorMessage(e);
+      setStatus('云端读取失败：' + detail + '（当前显示本机记录）', 'err');
+      if (!silent) alert('云端同步暂不可用：\n' + detail);
     }
   }
   async function pushUpsert(rec) {
@@ -308,7 +296,7 @@ create policy "anon_all" on ${TABLE}
         body: JSON.stringify({ date:rec.date, time:rec.time, hours:rec.hours, work_start:rec.workStart || '08:30', work_end:rec.workEnd || '17:30' })
       });
       setStatus('已同步到云端 · ' + new Date().toLocaleTimeString(), 'ok');
-    } catch (e) { setStatus('写入云端失败：' + e.message, 'err'); }
+    } catch (e) { setStatus('写入云端失败：' + cloudErrorMessage(e), 'err'); }
   }
   async function pushAll() {
     if (!cloudReady || !records.length) return;
@@ -323,7 +311,7 @@ create policy "anon_all" on ${TABLE}
     try {
       await cloudRequest(apiBase() + '?date=eq.' + encodeURIComponent(date), { method:'DELETE', headers: headers() });
       setStatus('已从云端删除 · ' + new Date().toLocaleTimeString(), 'ok');
-    } catch (e) { setStatus('云端删除失败：' + e.message, 'err'); }
+    } catch (e) { setStatus('云端删除失败：' + cloudErrorMessage(e), 'err'); }
   }
   async function pushClear() {
     if (!cloudReady) return;
@@ -355,7 +343,7 @@ create policy "anon_all" on ${TABLE}
     } else {
       body.innerHTML = sorted.map(r => `
         <tr>
-          <td>${r.date}</td><td>${r.workStart || '08:30'}–${r.workEnd || '17:30'}</td><td>${r.time}</td>
+          <td>${r.date}</td><td>${r.workStart || '08:30'}</td><td>${r.workEnd || '17:30'}</td><td>${r.time}</td>
           <td class="hours">${fmt(r.hours)} 小时</td>
           <td><button class="danger" data-delete="${r.date}">删除</button></td>
         </tr>`).join('');
@@ -379,8 +367,8 @@ create policy "anon_all" on ${TABLE}
     const date = $('workDate').value;
     const time = $('leaveTime').value;
     const workStart = $('startTime').value;
-    const workEnd = $('endTime').value;
-    if (!date || !time || !workStart || !workEnd) { alert('请填写日期、实际上班时间、标准下班时间和实际离岗时间'); return; }
+    const workEnd = '17:30';
+    if (!date || !time || !workStart) { alert('请填写加班日期、实际上班时间和实际离岗时间'); return; }
     const rec = { id:date, date, time, workStart, workEnd, hours:calcHours(time, workEnd) };
     if (records.some(r => r.date === date) && !confirm('该日期已有记录，是否覆盖原记录？')) return;
     records = records.filter(r => r.date !== date);
@@ -435,7 +423,7 @@ create policy "anon_all" on ${TABLE}
 
   $('refreshBtn').addEventListener('click', async () => {
     if (!cloudReady) { alert('请先在上方配置并连接云同步'); return; }
-    await pullCloud(false);
+    await pullCloud(false, true);
   });
 
   // ===== 初始化 =====
@@ -443,11 +431,8 @@ create policy "anon_all" on ${TABLE}
   $('workDate').addEventListener('change', () => {
     const existing = records.find(r => r.date === $('workDate').value);
     $('startTime').value = existing?.workStart || '08:30';
-    $('endTime').value = existing?.workEnd || '17:30';
-    $('leaveTime').value = existing?.time || $('endTime').value;
-    updateCalcRule();
+    $('leaveTime').value = existing?.time || '17:30';
   });
-  $('endTime').addEventListener('change', updateCalcRule);
   loadLocal();
   cloud = readCloudConfig();
   if (cloud.url && cloud.key) {
